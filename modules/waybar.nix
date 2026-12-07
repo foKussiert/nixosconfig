@@ -104,9 +104,10 @@ in
             color: @m_fg;
           }
 
+          /* Das NixOS-Symbol sitzt in der Schrift 4px zu weit rechts, deshalb ungleiche Abstände */
           #custom-distro {
             font-size: 18.75px;
-            padding: 0 8px;
+            padding: 0 12px 0 4px;
             color: @m_fg;
           }
 
@@ -164,9 +165,9 @@ in
         # Eigene Anpassungen (überschreiben die mechabar-Vorgaben)
         "custom/distro" = { format = ""; tooltip = false; };
         "hyprland/workspaces" = {
-          persistent-workspaces = { "*" = 5; };
+          persistent-workspaces = { "eDP-1" = [ 1 2 3 4 5 ]; "HDMI-A-1" = [ 6 7 8 9 10 ]; };
           format = "{icon}";
-          format-icons = { "1" = "一"; "2" = "二"; "3" = "三"; "4" = "四"; "5" = "五"; };
+          format-icons = { "1" = "一"; "2" = "二"; "3" = "三"; "4" = "四"; "5" = "五"; "6" = "六"; "7" = "七"; "8" = "八"; "9" = "九"; "10" = "十"; };
           on-scroll-up = "hyprctl dispatch workspace r+1";
           on-scroll-down = "hyprctl dispatch workspace r-1";
           cursor = true;

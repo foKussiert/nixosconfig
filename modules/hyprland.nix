@@ -116,7 +116,7 @@ let
     esac
   '';
 
-  # Super + Shift + 7 (also Super + /): zeigt alle Tastenkürzel durchsuchbar an
+  # Super + H (Hilfe): zeigt alle Tastenkürzel durchsuchbar an
   tastenFilter = pkgs.writeText "tasten.jq" ''
     def hat($b): ((.modmask / $b | floor) % 2) == 1;
     def taste:
@@ -132,6 +132,8 @@ let
         if ($a | test("terminal-zufall")) then "Terminal öffnen"
         elif ($a | test("effekte-umschalten")) then "Terminal-Effekte an/aus"
         elif ($a | test("energie-menue")) then "Ausschalt-Menü"
+        elif ($a | test("bildschirm-menue")) then "Bildschirm-Modus (wie Windows + P)"
+        elif ($a | test("hyprctl reload")) then "Bildschirme zurücksetzen"
         elif ($a | test("tastenkuerzel")) then "Diese Liste"
         elif ($a | test("hyprlock")) then "Bildschirm sperren"
         elif ($a | test("rofi")) then "Apps suchen"
@@ -153,6 +155,7 @@ let
       elif $d == "movetoworkspace" then "Fenster auf Workspace \($a)"
       elif $d == "submap" then "Größe ändern (Modus)"
       elif $d == "overview:toggle" then "Workspace-Übersicht"
+      elif $d == "focusmonitor" then "Zum anderen Bildschirm"
       else "\($d) \($a)" end;
     .[] | select(.submap == "") | tasten as $k |
       "\($k)\(" " * ([28 - ($k | length), 1] | max))\(was)"
@@ -161,10 +164,255 @@ let
     hyprctl -j binds | ${pkgs.jq}/bin/jq -r -f ${tastenFilter} |
       rofi -dmenu -i -p "戦" -no-custom -theme-str 'window { width: 720px; } listview { lines: 14; }'
   '';
+
+  # Super + P: zweiten Bildschirm duplizieren, erweitern oder abschalten (wie Windows + P)
+  bildschirmMenue = pkgs.writeShellScript "bildschirm-menue" ''
+    laptop="eDP-1,preferred,auto,1.25"
+    extern=$(hyprctl -j monitors all | ${pkgs.jq}/bin/jq -r '[.[] | select(.name != "eDP-1") | .name][0] // empty')
+    if [ -z "$extern" ]; then
+      ${pkgs.libnotify}/bin/notify-send "Kein zweiter Bildschirm" "Steck zuerst einen Bildschirm an."
+      exit 0
+    fi
+    stil='window { fullscreen: true; location: center; anchor: center; y-offset: 0; background-color: #0B0405F2; border: 0; }
+      mainbox { padding: 0 18%; children: [ "listview" ]; }
+      inputbar { enabled: false; }
+      listview { columns: 4; lines: 1; spacing: 16px; margin: calc(50% - 94px) 0 0 0; }
+      element { orientation: vertical; padding: 24px; }
+      element-icon { enabled: false; }
+      element-text { horizontal-align: 0.5; vertical-align: 0.5; }'
+    e() { printf "<span font='Shippori Mincho 56'>%s</span>\n<span size='small'>%s</span>" "$1" "$2"; }
+    i=$(printf '%s' "$(e 映 Duplizieren)|$(e 広 Erweitern)|$(e 外 "Nur $extern")|$(e 内 "Nur Laptop")" |
+      rofi -dmenu -sep '|' -markup-rows -format i -no-custom -eh 7 -theme-str "$stil") || exit 0
+    case "$i" in
+      0) hyprctl --batch "keyword monitor $laptop ; keyword monitor $extern,preferred,auto,1,mirror,eDP-1" ;;
+      1) hyprctl --batch "keyword monitor $laptop ; keyword monitor $extern,preferred,auto-right,1" ;;
+      2) hyprctl --batch "keyword monitor $extern,preferred,auto-right,1 ; keyword monitor eDP-1,disable" ;;
+      3) hyprctl --batch "keyword monitor $laptop ; keyword monitor $extern,disable" ;;
+    esac
+  '';
+
+  # Fastfetch: rotes Siegel mit 戦え
+  fastfetchLogo = pkgs.runCommand "tatakae-logo.png" { nativeBuildInputs = [ pkgs.imagemagick ]; } ''
+    magick -size 420x420 xc:none \
+      -fill '#B3001B' -draw 'circle 210,210 210,8' \
+      -font ${japanFont}/share/fonts/truetype/ShipporiMincho-Bold.ttf \
+      -fill '#12070A' -pointsize 150 -gravity center \
+      -annotate +0-78 '戦' -annotate +0+78 'え' \
+      png:$out
+  '';
+
+  # Login-Bildschirm im selben Look wie der Sperrbildschirm
+  tatakaeLogin = pkgs.runCommand "tatakae-sddm" { nativeBuildInputs = [ pkgs.imagemagick ]; } ''
+    t=$out/share/sddm/themes/tatakae
+    mkdir -p $t
+    magick -size 1920x1080 radial-gradient:'#4a0a14-#0d0406' $t/background.png
+    cat > $t/metadata.desktop <<'EOF'
+    [SddmGreeterTheme]
+    Name=Tatakae
+    Description=戦え auf Schwarzrot
+    Type=sddm-theme
+    Version=1.0
+    MainScript=Main.qml
+    Theme-Id=tatakae
+    Theme-API=2.0
+    QtVersion=6
+    EOF
+    cat > $t/Main.qml <<'EOF'
+    import QtQuick 2.15
+
+    Rectangle {
+        id: root
+        width: 1920
+        height: 1080
+        color: "#12070A"
+
+        property int sitzung: sessionModel.lastIndex
+        property string nutzer: userModel.lastUser !== "" ? userModel.lastUser : "kuss"
+        property date jetzt: new Date()
+
+        function anmelden() {
+            fehler.visible = false
+            sddm.login(nutzer, passwort.text, sitzung)
+        }
+
+        Connections {
+            target: sddm
+            function onLoginFailed() {
+                passwort.text = ""
+                fehler.visible = true
+                passwort.forceActiveFocus()
+            }
+        }
+
+        Timer {
+            interval: 1000
+            running: true
+            repeat: true
+            onTriggered: root.jetzt = new Date()
+        }
+
+        Image {
+            anchors.fill: parent
+            source: "background.png"
+            fillMode: Image.PreserveAspectCrop
+            opacity: 0.8
+        }
+
+        Column {
+            anchors.centerIn: parent
+            spacing: 16
+            width: 340
+
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: "戦え"
+                color: "#D9434E"
+                font.family: "Shippori Mincho"
+                font.pixelSize: 88
+            }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: Qt.formatTime(root.jetzt, "HH:mm")
+                color: "#E6DFD3"
+                font.family: "Shippori Mincho"
+                font.pixelSize: 96
+            }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: Qt.formatDate(root.jetzt, "d · MM · yyyy")
+                color: "#C4AEAC"
+                font.family: "Shippori Mincho"
+                font.pixelSize: 24
+            }
+            Rectangle {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 260
+                height: 2
+                color: "#FF1F3D"
+            }
+            Rectangle {
+                width: parent.width
+                height: 52
+                color: "#24090E"
+                border.color: passwort.activeFocus ? "#FF1F3D" : "#8A1C24"
+                border.width: 2
+
+                TextInput {
+                    id: passwort
+                    anchors.fill: parent
+                    anchors.margins: 14
+                    verticalAlignment: TextInput.AlignVCenter
+                    horizontalAlignment: TextInput.AlignHCenter
+                    echoMode: TextInput.Password
+                    color: "#E6DFD3"
+                    selectionColor: "#8A1C24"
+                    font.pixelSize: 18
+                    focus: true
+                    clip: true
+                    Keys.onReturnPressed: root.anmelden()
+                    Keys.onEnterPressed: root.anmelden()
+                    Keys.onTabPressed: root.sitzung = (root.sitzung + 1) % sessionModel.rowCount()
+                }
+                Text {
+                    anchors.centerIn: parent
+                    visible: passwort.text.length === 0
+                    text: "passwort"
+                    color: "#C4AEAC"
+                    font.family: "Shippori Mincho"
+                    font.italic: true
+                    font.pixelSize: 18
+                }
+            }
+            Text {
+                id: fehler
+                anchors.horizontalCenter: parent.horizontalCenter
+                visible: false
+                text: "falsch"
+                color: "#F0626B"
+                font.family: "Shippori Mincho"
+                font.pixelSize: 18
+            }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: "— " + root.nutzer + " —"
+                color: "#C4AEAC"
+                font.family: "Shippori Mincho"
+                font.pixelSize: 16
+            }
+        }
+
+        Row {
+            anchors.left: parent.left
+            anchors.bottom: parent.bottom
+            anchors.margins: 28
+            spacing: 24
+
+            Repeater {
+                model: sessionModel
+                delegate: Text {
+                    text: model.name
+                    color: index === root.sitzung ? "#FF4D5E" : "#C4AEAC"
+                    font.pixelSize: 16
+                    font.underline: index === root.sitzung
+                    MouseArea {
+                        anchors.fill: parent
+                        anchors.margins: -8
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            root.sitzung = index
+                            passwort.forceActiveFocus()
+                        }
+                    }
+                }
+            }
+        }
+
+        Row {
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.margins: 28
+            spacing: 28
+
+            Text {
+                text: "蘇 Neustart"
+                color: "#C4AEAC"
+                font.family: "Shippori Mincho"
+                font.pixelSize: 16
+                MouseArea {
+                    anchors.fill: parent
+                    anchors.margins: -8
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: sddm.reboot()
+                }
+            }
+            Text {
+                text: "死 Ausschalten"
+                color: "#C4AEAC"
+                font.family: "Shippori Mincho"
+                font.pixelSize: 16
+                MouseArea {
+                    anchors.fill: parent
+                    anchors.margins: -8
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: sddm.powerOff()
+                }
+            }
+        }
+    }
+    EOF
+  '';
 in
 {
   programs.hyprland.enable = true;
   programs.hyprlock.enable = true;
+
+  # Login-Bildschirm (das Catppuccin-Theme würde ihn sonst überschreiben)
+  catppuccin.sddm.enable = false;
+  services.displayManager.sddm.theme = "tatakae";
+  environment.systemPackages = [ tatakaeLogin ];
+
+  # Leere Datei für nwg-displays anlegen, falls es sie noch nicht gibt (wird nie überschrieben)
+  systemd.tmpfiles.rules = [ "f /home/kuss/.config/hypr/monitors.conf 0644 kuss users -" ];
 
   # Bootscreen statt Textzeilen (das Catppuccin-Theme würde ihn sonst überschreiben)
   catppuccin.plymouth.enable = false;
@@ -186,10 +434,76 @@ in
     (pkgs.google-fonts.override { fonts = [ "UnifrakturMaguntia" "PirataOne" "GrenzeGotisch" "NewRocker" "MetalMania" ]; })
   ];
   home-manager.users.kuss = {
+    # Bildschirme mit der Maus anordnen, Auflösung ändern
+    home.packages = [ pkgs.nwg-displays ];
+
+    # Flameshot zoomt sonst wegen der Skalierung 1.25 (siehe monitor) hinein: 1 / 1.25 = 0.8
+    systemd.user.services.flameshot.Service.Environment = [ "QT_SCALE_FACTOR=0.8" ];
+
     home.pointerCursor = {
       package = blutCursor;
       name = "Blut-Cursor";
       size = 24;
+    };
+
+    # Automatisch: nach 5 Min dimmen, nach 7 Min sperren, nach 10 Min Bildschirm aus
+    services.hypridle = {
+      enable = true;
+      systemdTarget = "hyprland-session.target";
+      settings = {
+        general = {
+          lock_cmd = "${pkgs.procps}/bin/pidof hyprlock || ${pkgs.hyprlock}/bin/hyprlock";
+          before_sleep_cmd = "${pkgs.systemd}/bin/loginctl lock-session";
+          after_sleep_cmd = "hyprctl dispatch dpms on";
+        };
+        listener = [
+          {
+            timeout = 300;
+            on-timeout = "${pkgs.brightnessctl}/bin/brightnessctl -s set 10%";
+            on-resume = "${pkgs.brightnessctl}/bin/brightnessctl -r";
+          }
+          {
+            timeout = 420;
+            on-timeout = "${pkgs.systemd}/bin/loginctl lock-session";
+          }
+          {
+            timeout = 600;
+            on-timeout = "hyprctl dispatch dpms off";
+            on-resume = "hyprctl dispatch dpms on";
+          }
+        ];
+      };
+    };
+
+    # Systeminfos als Ghoul-Karte: einfach "fastfetch" im Terminal eingeben
+    programs.fastfetch = {
+      enable = true;
+      settings = {
+        logo = {
+          type = "kitty-direct";
+          source = "${fastfetchLogo}";
+          width = 23;
+          height = 11;
+          padding = { top = 1; left = 2; right = 3; };
+        };
+        display = {
+          separator = "  ";
+          color = { keys = "38;2;217;67;78"; output = "38;2;230;223;211"; };
+        };
+        modules = [
+          "break"
+          { type = "os"; key = "系 System   "; }
+          { type = "kernel"; key = "核 Kernel   "; }
+          { type = "wm"; key = "窓 Desktop  "; }
+          { type = "shell"; key = "殻 Shell    "; }
+          { type = "terminal"; key = "端 Terminal "; }
+          { type = "cpu"; key = "脳 CPU      "; }
+          { type = "memory"; key = "血 RAM      "; }
+          { type = "disk"; key = "骨 Disk     "; folders = "/"; }
+          { type = "battery"; key = "魂 Akku     "; }
+          { type = "uptime"; key = "時 Laufzeit "; }
+        ];
+      };
     };
 
     systemd.user.services.wallpaper = {
@@ -372,6 +686,9 @@ in
       # damit Hyprland das Tastenkürzel dafür nicht als Fehler meldet.
       extraConfig = ''
         plugin = ${pkgs.hyprlandPlugins.hyprspace}/lib/libhyprspace.so
+
+        # Was du in nwg-displays einstellst, landet hier
+        source = ~/.config/hypr/monitors.conf
       '';
 
       submaps.resize.settings = {
@@ -391,6 +708,20 @@ in
         "$terminal" = "${terminalZufall}";
         "$mod" = "SUPER";
         monitor = [ "eDP-1,preferred,auto,1.25" ];
+
+        # Feste Aufteilung: 1-5 Laptop, 6-10 externer Bildschirm
+        workspace = [
+          "1, monitor:eDP-1, default:true"
+          "2, monitor:eDP-1"
+          "3, monitor:eDP-1"
+          "4, monitor:eDP-1"
+          "5, monitor:eDP-1"
+          "6, monitor:HDMI-A-1, default:true"
+          "7, monitor:HDMI-A-1"
+          "8, monitor:HDMI-A-1"
+          "9, monitor:HDMI-A-1"
+          "10, monitor:HDMI-A-1"
+        ];
         env = [ "XCURSOR_THEME,Blut-Cursor" "XCURSOR_SIZE,24" ];
         exec = [ "hyprctl setcursor Blut-Cursor 24" ];
 
@@ -491,9 +822,14 @@ in
           "$mod, D, exec, rofi -show drun -show-icons"
           "$mod, A, exec, ${effekteUmschalten}"
           "$mod, Escape, exec, ${energieMenue}"
-          "$mod SHIFT, 7, exec, ${tastenkuerzel}"
-          "$mod, TAB, overview:toggle"
+          "$mod, H, exec, ${tastenkuerzel}"
+          "$mod CTRL, left, focusmonitor, l"
+          "$mod CTRL, right, focusmonitor, r"
+          "$mod, TAB, overview:toggle, all"
+          "$mod, P, exec, ${bildschirmMenue}"
+          "$mod SHIFT, P, exec, hyprctl reload"
 	  "$mod, S, exec, flameshot gui --clipboard --accept-on-select"
+          "$mod SHIFT, S, exec, flameshot gui --path /home/kuss/Pictures/Screenshots --accept-on-select"
 	 
           "$mod, left, movefocus, l"
           "$mod, right, movefocus, r"
@@ -505,12 +841,22 @@ in
           "$mod, 3, workspace, 3"
           "$mod, 4, workspace, 4"
           "$mod, 5, workspace, 5"
+          "$mod, 6, workspace, 6"
+          "$mod, 7, workspace, 7"
+          "$mod, 8, workspace, 8"
+          "$mod, 9, workspace, 9"
+          "$mod, 0, workspace, 10"
 
           "$mod SHIFT, 1, movetoworkspace, 1"
           "$mod SHIFT, 2, movetoworkspace, 2"
           "$mod SHIFT, 3, movetoworkspace, 3"
           "$mod SHIFT, 4, movetoworkspace, 4"
           "$mod SHIFT, 5, movetoworkspace, 5"
+          "$mod SHIFT, 6, movetoworkspace, 6"
+          "$mod SHIFT, 7, movetoworkspace, 7"
+          "$mod SHIFT, 8, movetoworkspace, 8"
+          "$mod SHIFT, 9, movetoworkspace, 9"
+          "$mod SHIFT, 0, movetoworkspace, 10"
 
           ", XF86AudioRaiseVolume, exec, wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+"
           ", XF86AudioLowerVolume, exec, wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"
