@@ -134,6 +134,7 @@ let
         elif ($a | test("energie-menue")) then "Ausschalt-Menü"
         elif ($a | test("bildschirm-menue")) then "Bildschirm-Modus (wie Windows + P)"
         elif ($a | test("hyprctl reload")) then "Bildschirme zurücksetzen"
+        elif ($a | test("ton-ausgabe")) then "Ton-Ausgabe wechseln (Lautsprecher/Kopfhörer)"
         elif ($a | test("tastenkuerzel")) then "Diese Liste"
         elif ($a | test("hyprlock")) then "Bildschirm sperren"
         elif ($a | test("rofi")) then "Apps suchen"
@@ -163,6 +164,25 @@ let
   tastenkuerzel = pkgs.writeShellScript "tastenkuerzel" ''
     hyprctl -j binds | ${pkgs.jq}/bin/jq -r -f ${tastenFilter} |
       rofi -dmenu -i -p "戦" -no-custom -theme-str 'window { width: 720px; } listview { lines: 14; }'
+  '';
+
+  # Super + T oder Rechtsklick auf die Lautstärke: Ton-Ausgabe wählen
+  # (Lautsprecher, Kopfhörer, Bluetooth, HDMI - alles, was gerade angeschlossen ist)
+  tonAusgabe = pkgs.writeShellScriptBin "ton-ausgabe" ''
+    pactl=${pkgs.pulseaudio}/bin/pactl
+    standard=$($pactl get-default-sink)
+    liste=$($pactl -f json list sinks | ${pkgs.jq}/bin/jq -r --arg s "$standard" \
+      '.[] | "\(if .name == $s then "● " else "   " end)\(.description)\t\(.name)"')
+    wahl=$(printf '%s\n' "$liste" | cut -f1 |
+      rofi -dmenu -i -p "音" -no-custom -format i -theme-str 'window { width: 560px; } listview { lines: 6; }') || exit 0
+    zeile=$(printf '%s\n' "$liste" | sed -n "$((wahl + 1))p")
+    name=$(printf '%s' "$zeile" | cut -f2)
+    $pactl set-default-sink "$name"
+    # Was gerade läuft (Musik, Videos) sofort mitnehmen
+    $pactl list short sink-inputs | cut -f1 | while read -r id; do
+      $pactl move-sink-input "$id" "$name"
+    done
+    ${pkgs.libnotify}/bin/notify-send "Ton-Ausgabe" "$(printf '%s' "$zeile" | cut -f1 | sed 's/^[● ]*//')"
   '';
 
   # Super + P: zweiten Bildschirm duplizieren, erweitern oder abschalten (wie Windows + P)
@@ -435,7 +455,7 @@ in
   ];
   home-manager.users.kuss = {
     # Bildschirme mit der Maus anordnen, Auflösung ändern
-    home.packages = [ pkgs.nwg-displays ];
+    home.packages = [ pkgs.nwg-displays tonAusgabe ];
 
     # Flameshot zoomt sonst wegen der Skalierung 1.25 (siehe monitor) hinein: 1 / 1.25 = 0.8
     systemd.user.services.flameshot.Service.Environment = [ "QT_SCALE_FACTOR=0.8" ];
@@ -828,6 +848,7 @@ in
           "$mod, TAB, overview:toggle, all"
           "$mod, P, exec, ${bildschirmMenue}"
           "$mod SHIFT, P, exec, hyprctl reload"
+          "$mod, T, exec, ton-ausgabe"
 	  "$mod, S, exec, flameshot gui --clipboard --accept-on-select"
           "$mod SHIFT, S, exec, flameshot gui --path /home/kuss/Pictures/Screenshots --accept-on-select"
 	 

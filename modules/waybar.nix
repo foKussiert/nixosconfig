@@ -189,6 +189,8 @@ in
             power-saver = "󰌪";
           };
         };
+        # Rechtsklick auf die Lautstärke: Lautsprecher/Kopfhörer wählen
+        "pulseaudio#output" = { on-click-right = "ton-ausgabe"; };
         network = { on-click = "ghostty -e ${scripts}/network menu"; };
         bluetooth = { on-click = "ghostty -e ${scripts}/bluetooth menu"; };
         "custom/power" = { on-click = "ghostty -e ${scripts}/power"; };
