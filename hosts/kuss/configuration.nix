@@ -28,7 +28,7 @@
   # User 
   users.users.kuss = {
     isNormalUser = true;
-    extraGroups = [ "networkmanager" "wheel" ];
+    extraGroups = [ "networkmanager" "wheel" "docker" ];
     packages = with pkgs; [
       tree
     ];
